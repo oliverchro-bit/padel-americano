@@ -134,10 +134,31 @@ td.w{font-weight:700}
 .tab{border:0;background:transparent;padding:10px;border-radius:10px;font-family:var(--font-display);font-weight:700;font-size:18px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);cursor:pointer;min-height:44px}
 .tab[aria-current="page"]{background:var(--court);color:var(--court-ink)}
 .toast{position:fixed;left:16px;right:16px;bottom:84px;max-width:608px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;font-weight:500;z-index:9;display:none}
-.toast.on{display:block}
+.toast.on{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.toast-btn{border:0;background:var(--ball);color:var(--ball-ink);font-weight:700;padding:8px 14px;border-radius:8px;cursor:pointer;min-height:36px;flex:none}
 .empty{color:var(--muted);text-align:center;padding:24px 8px}
 .err{color:var(--bad);font-size:14px}
 .note{font-size:13px;color:var(--muted)}
+.rhead{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;background:none;border:0;padding:4px 0;cursor:pointer;text-align:left;color:inherit;min-height:44px}
+.rhead h3{font-size:24px;text-transform:uppercase}
+.rhead .right{display:flex;align-items:center;gap:10px}
+.chev{color:var(--muted);font-size:14px}
+.sumbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:8px;font-size:15px}
+.sumrow{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center}
+.sumrow .tm{min-width:0;overflow-wrap:anywhere}
+.sumrow .tm.r{text-align:right}
+.sumrow .sc{font-family:var(--font-display);font-weight:700;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
+.sumrow .sc.done{color:var(--ink)}
+.sumrow .win{font-weight:700;color:var(--good)}
+.sumrow .ct{font-size:11px;font-weight:700;color:var(--muted);margin-right:6px}
+.sumrest{font-size:13px;color:var(--muted)}
+.hl{background:var(--ball);color:var(--ball-ink);border-radius:6px;padding:0 6px}
+.pn.hl{background:var(--ball);color:var(--ball-ink);padding:4px 8px}
+.rest .pn.hl{background:var(--ball);color:var(--ball-ink)}
+.score input.bad{border-color:var(--bad)}
+.score .hint{font-size:13px;color:var(--muted)}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px}
+.banner{background:var(--surface);border:1px solid var(--ball);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
 @media (prefers-reduced-motion:no-preference){.btn,.chip,.row{transition:transform .08s}.btn:active,.chip:active,.row:active{transform:scale(.98)}}
 </style>
 </head>
@@ -152,7 +173,8 @@ td.w{font-weight:700}
 
 /* ---------- state ---------- */
 var S={players:{},sessions:{}};
-var UI={tab:'sesi',sid:null,view:'ronde',setup:null,drafts:{},arm:'',backupText:'',importText:''};
+var UI={tab:'sesi',sid:null,view:'ronde',setup:null,drafts:{},arm:'',backupText:'',importText:'',open:{},hl:null,dismissBackup:false};
+var PERSIST=null,LSB='padel_lastbackup',timers={};
 var db=null,dbReady=false;
 var LS='padel_v1';
 var $app=document.getElementById('app'),$tabs=document.getElementById('tabs'),$toast=document.getElementById('toast');
@@ -166,7 +188,78 @@ function fmtDate(t){try{return new Date(t).toLocaleDateString('id-ID',tz)}catch(
 /* ---------- persistence ---------- */
 function loadLocal(){try{var j=JSON.parse(localStorage.getItem(LS)||'null');if(j){S.players=j.players||{};S.sessions=j.sessions||{}}}catch(e){}}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
-function flash(msg){$toast.textContent=msg;$toast.className='toast on';clearTimeout(flash.t);flash.t=setTimeout(function(){$toast.className='toast'},2600)}
+function markBackup(){try{localStorage.setItem(LSB,String(Date.now()))}catch(e){}}
+function lastBackup(){try{return parseInt(localStorage.getItem(LSB),10)||0}catch(e){return 0}}
+function scoredCount(){var n=0;Object.keys(S.sessions).forEach(function(k){S.sessions[k].rounds.forEach(function(r){r.matches.forEach(function(m){if(m.sa!=null)n++})})});return n}
+function needBackup(){return !UI.dismissBackup&&scoredCount()>0&&(Date.now()-lastBackup())>7*24*3600*1000}
+function backupJson(){return JSON.stringify({v:1,players:S.players,sessions:S.sessions})}
+function askPersist(){
+  try{
+    if(!(navigator.storage&&navigator.storage.persisted))return;
+    navigator.storage.persisted().then(function(p){
+      if(p){PERSIST=true;render(true);return}
+      if(navigator.storage.persist)navigator.storage.persist().then(function(g){PERSIST=!!g;render(true)});
+    });
+  }catch(e){}
+}
+function findMatch(s,mid){var m=null;s.rounds.forEach(function(r){r.matches.forEach(function(x){if(x.id===mid)m=x})});return m}
+function scheduleSave(mid){clearTimeout(timers[mid]);timers[mid]=setTimeout(function(){commitScore(mid)},900)}
+function commitScore(mid){
+  var s=S.sessions[UI.sid];if(!s)return;
+  var m=findMatch(s,mid);if(!m)return;
+  var ia=document.querySelector('input[data-m="'+mid+'"][data-side="a"]'),ib=document.querySelector('input[data-m="'+mid+'"][data-side="b"]');
+  if(!ia||!ib)return;
+  var sid=s.id,prev={sa:m.sa,sb:m.sb};
+  function undo(){
+    var s2=S.sessions[sid],m2=s2&&findMatch(s2,mid);if(!m2)return;
+    m2.sa=prev.sa;m2.sb=prev.sb;delete UI.drafts[mid];persist('sessions',sid);render();
+  }
+  if(ia.value===''&&ib.value===''){
+    if(m.sa!=null){m.sa=null;m.sb=null;delete UI.drafts[mid];persist('sessions',sid);render(true);flash('Skor dihapus',undo)}
+    return;
+  }
+  var a=parseInt(ia.value,10),b=parseInt(ib.value,10);
+  if(!(a>=0)||!(b>=0))return;
+  if(s.fixed&&a+b!==s.target)return;
+  if(m.sa===a&&m.sb===b){delete UI.drafts[mid];return}
+  m.sa=a;m.sb=b;delete UI.drafts[mid];persist('sessions',sid);
+  render(true);flash('Skor tersimpan',undo);
+}
+function isOpen(r,i,nextIdx){return UI.open&&UI.open[r.n]!=null?UI.open[r.n]:(i===nextIdx)}
+function nmHl(id,text){return id===UI.hl?'<span class="hl">'+esc(text)+'</span>':esc(text)}
+function teamTxt(ids){return ids.map(function(id){return nmHl(id,nm(id))}).join(' &amp; ')}
+function summaryBox(r,s){
+  var h='<div class="sumbox">';
+  if(!r.matches.length)h+='<div class="sumrest">Pemain kurang dari 4. Tidak ada pertandingan.</div>';
+  r.matches.forEach(function(m){
+    var done=m.sa!=null&&m.sb!=null,wa=done&&m.sa>m.sb,wb=done&&m.sb>m.sa;
+    h+='<div class="sumrow"><span class="tm'+(wa?' win':'')+'">'+(s.courts>1?'<span class="ct">L'+m.court+'</span>':'')+teamTxt(m.a)+'</span><span class="sc'+(done?' done':'')+'">'+(done?m.sa+'–'+m.sb:'vs')+'</span><span class="tm r'+(wb?' win':'')+'">'+teamTxt(m.b)+'</span></div>';
+  });
+  if(r.rest&&r.rest.length)h+='<div class="sumrest">Istirahat: '+r.rest.map(function(id){return nmHl(id,nm(id))}).join(', ')+'</div>';
+  return h+'</div>';
+}
+function hlBar(s){
+  var hl=UI.hl&&s.playerIds.indexOf(UI.hl)>=0?UI.hl:null;
+  var ids=s.playerIds.slice().sort(function(a,b){return nm(a).localeCompare(nm(b))});
+  var h='<div class="card"><div class="lbl">Sorot pemain</div><div class="chips">';
+  ids.forEach(function(id){h+='<button class="chip" aria-pressed="'+(hl===id)+'" data-act="hl" data-id="'+esc(id)+'">'+esc(nm(id))+'</button>'});
+  h+='</div>';
+  if(hl){
+    var play=[],rest=[],next=0;
+    s.rounds.forEach(function(r){
+      var mm=r.matches.filter(function(m){return m.a.concat(m.b).indexOf(hl)>=0})[0];
+      if(mm){play.push(r.n);if(!next&&mm.sa==null)next=r.n}
+      else if((r.rest||[]).indexOf(hl)>=0)rest.push(r.n);
+    });
+    h+='<div class="note"><b>'+esc(nm(hl))+'</b> main di ronde '+(play.join(', ')||'-')+(rest.length?'. Istirahat di ronde '+rest.join(', '):'')+'.'+(next?' Main berikutnya: ronde '+next+'.':'')+'</div>';
+  }
+  return h+'</div>';
+}
+function flash(msg,act){
+  $toast.textContent=msg;
+  if(act){var b=document.createElement('button');b.className='toast-btn';b.textContent='Urungkan';b.onclick=function(){act();$toast.className='toast'};$toast.appendChild(b)}
+  $toast.className='toast on';clearTimeout(flash.t);flash.t=setTimeout(function(){$toast.className='toast'},act?6000:2600);
+}
 function persist(kind,id){
   saveLocal();
   if(!db)return;
@@ -313,6 +406,7 @@ function playerList(){return Object.keys(S.players).map(function(k){return S.pla
 
 function viewSesiList(){
   var ss=sessionsSorted(),h='<div class="top"><div><h1 class="brand"><span class="dot"></span>Padel Americano</h1><div class="sub">Catat sesi, acak pasangan, hitung ranking.</div></div></div>';
+  if(needBackup())h+='<div class="banner"><div><b>Data belum dicadangkan.</b> Data hanya ada di HP ini. Simpan cadangan supaya aman kalau browser dibersihkan.</div><div class="btnrow"><button class="btn small" data-act="go-backup">Buat cadangan</button><button class="btn ghost small" data-act="dismiss-backup">Nanti</button></div></div>';
   h+='<button class="btn" data-act="new-session">Sesi baru</button>';
   if(!ss.length){h+='<div class="empty">Belum ada sesi. Ketuk "Sesi baru", pilih pemain yang hadir, lalu mulai.</div>';return h}
   h+='<div class="list">';
@@ -328,6 +422,8 @@ function viewSetup(){
   if(u.courts>maxC)u.courts=maxC;
   var h='<div class="top"><h1 class="brand">Sesi baru</h1><button class="btn ghost small" data-act="cancel-setup">Batal</button></div>';
   h+='<div class="card"><div class="lbl">Siapa yang main ('+n+')</div>';
+  var lastS=sessionsSorted()[0];
+  if(pl.length)h+='<div class="btnrow">'+(lastS?'<button class="btn ghost small" data-act="sel-last">Pemain sesi terakhir</button>':'')+'<button class="btn ghost small" data-act="sel-all">Pilih semua</button><button class="btn ghost small" data-act="sel-none">Kosongkan</button></div>';
   if(!pl.length)h+='<div class="sub">Belum ada pemain. Tambah nama di bawah.</div>';
   h+='<div class="chips">';
   pl.forEach(function(p){h+='<button class="chip" aria-pressed="'+(u.sel.indexOf(p.id)>=0)+'" data-act="toggle-sel" data-id="'+esc(p.id)+'">'+esc(p.name)+'</button>'});
@@ -345,17 +441,17 @@ function viewSetup(){
   return h;
 }
 
-function pbtn(rn,slot,name){
+function pbtn(rn,slot,name,id){
   var sel=UI.pick&&UI.pick.r===rn&&UI.pick.s===slot;
-  return '<button class="pn'+(sel?' sel':'')+'" data-act="pick" data-r="'+rn+'" data-s="'+esc(slot)+'" aria-pressed="'+!!sel+'">'+esc(name)+'</button>';
+  return '<button class="pn'+(sel?' sel':'')+(id&&id===UI.hl?' hl':'')+'" data-act="pick" data-r="'+rn+'" data-s="'+esc(slot)+'" aria-pressed="'+!!sel+'">'+esc(name)+'</button>';
 }
 function matchCard(m,s,rn){
   var d=UI.drafts[m.id],sa=d?d.a:(m.sa==null?'':m.sa),sb=d?d.b:(m.sb==null?'':m.sb);
   var scored=m.sa!=null&&m.sb!=null,wa=scored&&m.sa>m.sb,wb=scored&&m.sb>m.sa;
   var h='<article class="match"><div class="lap"><span>Lapangan '+m.court+'</span><span>'+(scored?'Tersimpan':'Belum ada skor')+'</span></div><div class="teams">';
-  h+='<div class="team a'+(wa?' win':'')+'">'+pbtn(rn,m.id+':a:0',nm(m.a[0]))+pbtn(rn,m.id+':a:1',nm(m.a[1]))+'</div><div class="net"></div>';
-  h+='<div class="team b'+(wb?' win':'')+'">'+pbtn(rn,m.id+':b:0',nm(m.b[0]))+pbtn(rn,m.id+':b:1',nm(m.b[1]))+'</div></div>';
-  h+='<div class="score"><input type="number" inputmode="numeric" min="0" aria-label="Skor tim kiri" data-m="'+esc(m.id)+'" data-side="a" value="'+esc(sa)+'"><span class="dash">–</span><input type="number" inputmode="numeric" min="0" aria-label="Skor tim kanan" data-m="'+esc(m.id)+'" data-side="b" value="'+esc(sb)+'"><span class="spacer"></span><button class="btn small" data-act="save-score" data-m="'+esc(m.id)+'">Simpan</button></div></article>';
+  h+='<div class="team a'+(wa?' win':'')+'">'+pbtn(rn,m.id+':a:0',nm(m.a[0]),m.a[0])+pbtn(rn,m.id+':a:1',nm(m.a[1]),m.a[1])+'</div><div class="net"></div>';
+  h+='<div class="team b'+(wb?' win':'')+'">'+pbtn(rn,m.id+':b:0',nm(m.b[0]),m.b[0])+pbtn(rn,m.id+':b:1',nm(m.b[1]),m.b[1])+'</div></div>';
+  h+='<div class="score"><input type="number" inputmode="numeric" min="0" aria-label="Skor tim kiri" data-m="'+esc(m.id)+'" data-side="a" value="'+esc(sa)+'"><span class="dash">–</span><input type="number" inputmode="numeric" min="0" aria-label="Skor tim kanan" data-m="'+esc(m.id)+'" data-side="b" value="'+esc(sb)+'"><span class="spacer"></span><span class="hint">'+(s.fixed?'Isi satu sisi, total '+s.target:'Isi kedua skor')+'</span></div></article>';
   return h;
 }
 
@@ -390,12 +486,15 @@ function viewSession(){
       h+='<div class="card"><div class="note">Semua ronde sudah dijadwalkan. Ingin ada yang main duluan atau istirahat? Ketuk satu nama, lalu ketuk nama lain di ronde yang sama untuk tukar posisi. Ronde yang sudah ada skor tidak bisa diubah. Setelah selesai mengubah, ketuk "Acak ulang sisa ronde": ronde yang kamu ubah tetap, ronde sesudahnya disusun ulang menyesuaikan.</div><div class="grid2"><button class="btn ghost" data-act="reshuffle">Acak ulang sisa ronde</button><button class="btn ghost" data-act="next-round">Tambah ronde</button></div><div class="grid2"><button class="btn ghost" data-act="pm-open" data-m="add">Tambah pemain</button><button class="btn ghost" data-act="pm-open" data-m="exit">Pemain keluar</button></div><div class="note">Kombinasi pasangan yang sudah dijadwalkan: '+cov.seen+' dari '+cov.total+'.</div></div>';
     }
     if(!s.done&&UI.pm)h+=pmPanel(s);
+    h+=hlBar(s);
     for(var i=0;i<s.rounds.length;i++){
-      var r=s.rounds[i],st=roundDone(r)?'done':(i===nextIdx?'next':'');
-      h+='<section class="list" id="r'+r.n+'"><div class="round-h"><h3>Ronde '+r.n+'</h3><span class="state '+st+'">'+(st==='done'?'Selesai':st==='next'?'Berikutnya':'Menunggu')+(r.edited&&st!=='done'?' · manual':'')+'</span></div>';
-      if(!r.matches.length)h+='<div class="card note">Pemain kurang dari 4. Tidak ada pertandingan di ronde ini.</div>';
-      r.matches.forEach(function(m){h+=matchCard(m,s,r.n)});
-      if(r.rest&&r.rest.length){h+='<div class="rest"><span>Istirahat:</span>';r.rest.forEach(function(id,ri){h+=pbtn(r.n,'rest:'+ri,nm(id))});h+='</div>'}
+      var r=s.rounds[i],st=roundDone(r)?'done':(i===nextIdx?'next':''),op=isOpen(r,i,nextIdx);
+      h+='<section class="list" id="r'+r.n+'"><button class="rhead" data-act="toggle-round" data-r="'+r.n+'" aria-expanded="'+op+'"><h3>Ronde '+r.n+'</h3><span class="right"><span class="state '+st+'">'+(st==='done'?'Selesai':st==='next'?'Berikutnya':'Menunggu')+(r.edited&&st!=='done'?' · manual':'')+'</span><span class="chev" aria-hidden="true">'+(op?'▾':'▸')+'</span></span></button>';
+      if(op){
+        if(!r.matches.length)h+='<div class="card note">Pemain kurang dari 4. Tidak ada pertandingan di ronde ini.</div>';
+        r.matches.forEach(function(m){h+=matchCard(m,s,r.n)});
+        if(r.rest&&r.rest.length){h+='<div class="rest"><span>Istirahat:</span>';r.rest.forEach(function(id,ri){h+=pbtn(r.n,'rest:'+ri,nm(id),id)});h+='</div>'}
+      }else h+=summaryBox(r,s);
       h+='</section>';
     }
     h+='<div class="card">';
@@ -420,9 +519,9 @@ function viewPlayers(){
     h+='<div class="inline" style="align-items:center;justify-content:space-between"><span style="font-weight:600">'+esc(p.name)+'</span>'+(used[p.id]?'<span class="pill">Sudah main</span>':'<button class="btn ghost small" data-act="del-player" data-id="'+esc(p.id)+'">'+(UI.arm==='dp:'+p.id?'Ketuk lagi':'Hapus')+'</button>')+'</div>';
   });
   h+='</div>';
-  h+='<div class="card"><h3>Cadangan data</h3><p class="note">Data tersimpan di server halaman ini. Untuk jaga-jaga, salin teks cadangan dan simpan di catatan.</p><button class="btn ghost" data-act="make-backup">Buat teks cadangan</button>';
+  h+='<div class="card"><h3>Cadangan data</h3><p class="note">Data hanya tersimpan di browser HP ini. Terakhir dicadangkan: '+(lastBackup()?fmtDate(lastBackup()):'belum pernah')+'. Penyimpanan permanen: '+(PERSIST===true?'aktif':PERSIST===false?'tidak aktif (pasang ke layar utama untuk memperkecil risiko data hilang)':'belum diketahui')+'.</p><div class="btnrow"><button class="btn ghost" data-act="dl-backup">Unduh file cadangan</button><button class="btn ghost" data-act="make-backup">Tampilkan teks cadangan</button></div>';
   if(UI.backupText)h+='<textarea id="backup-out" readonly aria-label="Teks cadangan">'+esc(UI.backupText)+'</textarea><button class="btn ghost small" data-act="copy-backup">Salin</button>';
-  h+='<div class="field"><label for="import-in">Pulihkan dari cadangan</label><textarea id="import-in" placeholder="Tempel teks cadangan di sini">'+esc(UI.importText)+'</textarea></div><button class="btn warn" data-act="import">'+(UI.arm==='imp'?'Ketuk lagi, data sekarang diganti':'Pulihkan')+'</button></div>';
+  h+='<div class="field"><label for="import-file">Pulihkan dari file cadangan</label><input type="file" id="import-file" accept=".json,application/json"></div><div class="field"><label for="import-in">Atau tempel teks cadangan</label><textarea id="import-in" placeholder="Tempel teks cadangan di sini">'+esc(UI.importText)+'</textarea></div><button class="btn warn" data-act="import">'+(UI.arm==='imp'?'Ketuk lagi, data sekarang diganti':'Pulihkan')+'</button></div>';
   return h;
 }
 
@@ -466,6 +565,32 @@ function readSetup(){
 }
 var actions={
   tab:function(el){UI.tab=el.dataset.t;UI.arm='';UI.pick=null;UI.pm=null;render()},
+  'sel-last':function(){
+    readSetup();var l=sessionsSorted()[0],u=UI.setup;if(!l)return;
+    u.sel=activeAt(l,Math.max(0,l.rounds.length-1)).filter(function(id){return S.players[id]});
+    u.courts=Math.max(1,Math.floor(u.sel.length/4));render();
+  },
+  'sel-all':function(){readSetup();var u=UI.setup;u.sel=playerList().map(function(p){return p.id});u.courts=Math.max(1,Math.floor(u.sel.length/4));render()},
+  'sel-none':function(){readSetup();var u=UI.setup;u.sel=[];u.courts=1;render()},
+  'toggle-round':function(el){
+    var s=S.sessions[UI.sid],n=parseInt(el.dataset.r,10),nextIdx=-1;
+    for(var q=0;q<s.rounds.length;q++){if(!roundDone(s.rounds[q])){nextIdx=q;break}}
+    var cur=isOpen(s.rounds[n-1],n-1,nextIdx);
+    UI.open=UI.open||{};UI.open[n]=!cur;render();
+  },
+  hl:function(el){UI.hl=UI.hl===el.dataset.id?null:el.dataset.id;render()},
+  'dismiss-backup':function(){UI.dismissBackup=true;render()},
+  'go-backup':function(){UI.tab='pemain';UI.backupText=backupJson();markBackup();render();window.scrollTo(0,document.body.scrollHeight)},
+  'dl-backup':function(){
+    var txt=backupJson(),d=new Date(),pad=function(x){return (x<10?'0':'')+x};
+    var name='padel-cadangan-'+d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.json';
+    try{
+      var blob=new Blob([txt],{type:'application/json'}),a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+      setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000);
+      markBackup();flash('File cadangan diunduh');render();
+    }catch(e){UI.backupText=txt;render();flash('Unduh gagal. Salin teks cadangan manual.')}
+  },
   'new-session':function(){UI.setup={sel:[],courts:1,target:24,fixed:true,err:'',min:12,gap:2,hours:''};render()},
   'cancel-setup':function(){UI.setup=null;render()},
   'toggle-sel':function(el){readSetup();var u=UI.setup,i=u.sel.indexOf(el.dataset.id);if(i>=0)u.sel.splice(i,1);else u.sel.push(el.dataset.id);u.courts=Math.max(1,Math.floor(u.sel.length/4));render()},
@@ -487,19 +612,9 @@ var actions={
     S.sessions[s.id]=s;persist('sessions',s.id);
     UI.setup=null;UI.sid=s.id;UI.view='ronde';render();
   },
-  'open-session':function(el){UI.sid=el.dataset.id;UI.view='ronde';UI.pick=null;render();var s=S.sessions[UI.sid],n=0;for(var i=0;i<s.rounds.length;i++){if(!roundDone(s.rounds[i])){n=s.rounds[i].n;break}}var t=n&&document.getElementById('r'+n);if(t)t.scrollIntoView();else window.scrollTo(0,0)},
+  'open-session':function(el){UI.sid=el.dataset.id;UI.view='ronde';UI.pick=null;UI.open={};UI.hl=null;render();var s=S.sessions[UI.sid],n=0;for(var i=0;i<s.rounds.length;i++){if(!roundDone(s.rounds[i])){n=s.rounds[i].n;break}}var t=n&&document.getElementById('r'+n);if(t)t.scrollIntoView();else window.scrollTo(0,0)},
   back:function(){UI.sid=null;UI.arm='';UI.pick=null;UI.pm=null;render()},
   sview:function(el){UI.view=el.dataset.v;render()},
-  'save-score':function(el){
-    var s=S.sessions[UI.sid],mid=el.dataset.m,m=null;
-    s.rounds.forEach(function(r){r.matches.forEach(function(x){if(x.id===mid)m=x})});
-    if(!m)return;
-    var ia=document.querySelector('input[data-m="'+mid+'"][data-side="a"]'),ib=document.querySelector('input[data-m="'+mid+'"][data-side="b"]');
-    var a=parseInt(ia.value,10),b=parseInt(ib.value,10);
-    if(!(a>=0)||!(b>=0)){flash('Isi skor kedua tim dengan angka 0 atau lebih.');return}
-    if(s.fixed&&a+b!==s.target){flash('Total skor harus '+s.target+'. Sekarang '+(a+b)+'.');return}
-    m.sa=a;m.sb=b;delete UI.drafts[mid];persist('sessions',s.id);flash('Skor tersimpan');render();
-  },
   'next-round':function(){
     var s=S.sessions[UI.sid];if(!s)return;
     s.rounds.push(makeRound(s));persist('sessions',s.id);render();flash('Ronde '+s.rounds.length+' ditambah');
@@ -573,10 +688,10 @@ var actions={
     if(UI.arm!==key){UI.arm=key;render();setTimeout(function(){if(UI.arm===key){UI.arm='';render()}},4000);return}
     UI.arm='';removeDoc('players',el.dataset.id);render();
   },
-  'make-backup':function(){UI.backupText=JSON.stringify({v:1,players:S.players,sessions:S.sessions});render()},
+  'make-backup':function(){UI.backupText=backupJson();markBackup();render()},
   'copy-backup':function(){
     var ta=document.getElementById('backup-out');
-    try{navigator.clipboard.writeText(UI.backupText).then(function(){flash('Tersalin')},function(){ta.select();flash('Pilih teks lalu salin manual')})}catch(e){ta.select();flash('Pilih teks lalu salin manual')}
+    try{navigator.clipboard.writeText(UI.backupText).then(function(){markBackup();flash('Tersalin')},function(){ta.select();flash('Pilih teks lalu salin manual')})}catch(e){ta.select();flash('Pilih teks lalu salin manual')}
   },
   'import':function(){
     var ta=document.getElementById('import-in');UI.importText=ta?ta.value:'';
@@ -606,9 +721,11 @@ document.addEventListener('input',function(e){
     d[side]=t.value;
     if(s&&s.fixed){
       var v=parseInt(t.value,10),other=side==='a'?'b':'a',oi=document.querySelector('input[data-m="'+mid+'"][data-side="'+other+'"]');
-      if(v>=0&&v<=s.target){d[other]=String(s.target-v);oi.value=d[other]}
-      else if(t.value===''){d[other]='';oi.value=''}
+      if(v>=0&&v<=s.target){d[other]=String(s.target-v);oi.value=d[other];t.classList.remove('bad');oi.classList.remove('bad')}
+      else if(t.value===''){d[other]='';oi.value='';t.classList.remove('bad')}
+      else t.classList.add('bad');
     }
+    scheduleSave(mid);
   }
   if(t.id==='import-in')UI.importText=t.value;
   if(UI.setup&&/^setup-(rounds|hours|min|gap)$/.test(t.id)){
@@ -626,6 +743,10 @@ document.addEventListener('input',function(e){
   }
 });
 document.addEventListener('change',function(e){
+  if(e.target.dataset&&e.target.dataset.m){clearTimeout(timers[e.target.dataset.m]);commitScore(e.target.dataset.m);return}
+  if(e.target.id==='import-file'&&e.target.files&&e.target.files[0]){
+    var rd=new FileReader();rd.onload=function(){UI.importText=String(rd.result||'');render()};rd.readAsText(e.target.files[0]);return;
+  }
   if(UI.setup&&(e.target.id==='setup-courts'||e.target.id==='setup-fixed')){readSetup();render()}
 });
 document.addEventListener('keydown',function(e){
@@ -636,7 +757,7 @@ document.addEventListener('keydown',function(e){
 });
 
 /* ---------- boot ---------- */
-function start(){loadLocal();render();initDb()}
+function start(){loadLocal();render();initDb();askPersist()}
 var hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)hot.snapshot(function(){return {tab:UI.tab,sid:UI.sid,view:UI.view,drafts:UI.drafts}});
 if(hot&&hot.ready){hot.ready(function(d){if(d&&d.tab){UI.tab=d.tab;UI.sid=d.sid||null;UI.view=d.view||'ronde';UI.drafts=d.drafts||{}}start()})}
