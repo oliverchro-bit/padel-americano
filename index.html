@@ -87,6 +87,7 @@ h1,h2,h3{font-family:var(--font-display);font-weight:700;letter-spacing:.02em;ma
 .field{display:flex;flex-direction:column;gap:6px}
 .field label,.lbl{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 input[type=text],input[type=number],select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+input:disabled{opacity:.45;cursor:not-allowed}
 textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .inline{display:flex;gap:8px}
 .inline>input{flex:1;min-width:0}
@@ -334,9 +335,9 @@ function viewSetup(){
   h+='<div class="card"><div class="grid2"><div class="field"><label for="setup-courts">Lapangan</label><select id="setup-courts">';
   for(var i=1;i<=maxC;i++)h+='<option value="'+i+'"'+(u.courts===i?' selected':'')+'>'+i+'</option>';
   h+='</select></div><div class="field"><label for="setup-target">Target poin</label><input type="number" inputmode="numeric" id="setup-target" min="1" max="99" value="'+esc(u.target)+'"></div></div>';
-  h+='<div class="grid2"><div class="field"><label for="setup-rounds">Jumlah ronde</label><input type="number" inputmode="numeric" id="setup-rounds" min="1" max="30" value="'+esc(u.rt?u.rounds:defaultRounds(n,u.courts))+'"></div><div class="field"><label for="setup-hours">Atau durasi (jam)</label><input type="number" inputmode="decimal" step="0.5" min="0.5" id="setup-hours" placeholder="mis. 2" value="'+esc(u.hours)+'"></div></div>';
-  h+='<div class="grid2"><div class="field"><label for="setup-min">Menit main per ronde</label><input type="number" inputmode="numeric" id="setup-min" min="1" max="60" value="'+esc(u.min)+'"></div><div class="field"><label for="setup-gap">Menit ganti pemain</label><input type="number" inputmode="numeric" id="setup-gap" min="0" max="30" value="'+esc(u.gap)+'"></div></div>';
-  h+='<p class="note" id="setup-est">'+esc(estText(u))+'</p>';
+  h+='<div class="grid2"><div class="field"><label for="setup-rounds">Jumlah ronde</label><input type="number" inputmode="numeric" id="setup-rounds" min="1" max="30" placeholder="Pilih pemain dulu" value="'+esc(u.rt?u.rounds:(defaultRounds(n,u.courts)||''))+'"></div><div class="field"><label for="setup-hours">Atau durasi (jam)</label><input type="number" inputmode="decimal" step="0.5" min="0.5" id="setup-hours" placeholder="mis. 2" value="'+esc(u.hours)+'"></div></div>';
+  h+='<div class="grid2"><div class="field"><label for="setup-min">Menit main per ronde</label><input type="number" inputmode="numeric" id="setup-min" min="1" max="60" value="'+esc(u.min)+'"'+(u.hours===''?' disabled':'')+'></div><div class="field"><label for="setup-gap">Menit ganti pemain</label><input type="number" inputmode="numeric" id="setup-gap" min="0" max="30" value="'+esc(u.gap)+'"'+(u.hours===''?' disabled':'')+'></div></div>';
+  h+='<p class="note">Menit main dan menit ganti hanya bisa diubah kalau durasi (jam) diisi.</p><p class="note" id="setup-est">'+esc(estText(u))+'</p>';
   h+='<label class="check"><input type="checkbox" id="setup-fixed"'+(u.fixed?' checked':'')+'><span>Total poin tetap (skor A + skor B = target, isi satu sisi saja)</span></label>';
   h+='<p class="note">'+(n<4?'Minimal 4 pemain.':(n>maxC*4?'Dengan '+maxC+' lapangan, '+(n-maxC*4)+' pemain istirahat tiap ronde, bergantian.':'Semua pemain main tiap ronde.'))+'</p>';
   if(u.err)h+='<div class="err">'+esc(u.err)+'</div>';
@@ -620,6 +621,7 @@ document.addEventListener('input',function(e){
       var per=(parseInt(u.min,10)||0)+(parseInt(u.gap,10)||0),hv=parseFloat(u.hours);
       if(per>0&&hv>0){var rr=Math.max(1,Math.min(30,Math.floor(hv*60/per)));u.rt=true;u.rounds=String(rr);rin.value=rr}
     }
+    ['setup-min','setup-gap'].forEach(function(id){var el=document.getElementById(id);if(el)el.disabled=(u.hours==='')});
     document.getElementById('setup-est').textContent=estText(u);
   }
 });
